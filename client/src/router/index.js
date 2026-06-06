@@ -1,5 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useUserStore } from '@/stores/user'
+import ManagerLayout from '@/components/ManagerLayout.vue'
+import InterviewerLayout from '@/components/InterviewerLayout.vue'
 
 const routes = [
   {
@@ -13,46 +15,53 @@ const routes = [
     redirect: '/dashboard'
   },
   {
-    path: '/dashboard',
-    name: 'Dashboard',
-    component: () => import('@/views/manager/Dashboard.vue'),
-    meta: { requiresAuth: true, role: 'manager' }
-  },
-  {
-    path: '/tasks',
-    name: 'Tasks',
-    component: () => import('@/views/manager/Tasks.vue'),
-    meta: { requiresAuth: true, role: 'manager' }
-  },
-  {
-    path: '/matters',
-    name: 'Matters',
-    component: () => import('@/views/manager/Matters.vue'),
-    meta: { requiresAuth: true, role: 'manager' }
-  },
-  {
-    path: '/rectifications',
-    name: 'Rectifications',
-    component: () => import('@/views/manager/Rectifications.vue'),
-    meta: { requiresAuth: true, role: 'manager' }
-  },
-  {
-    path: '/cases',
-    name: 'Cases',
-    component: () => import('@/views/manager/Cases.vue'),
-    meta: { requiresAuth: true, role: 'manager' }
-  },
-  {
-    path: '/statistics',
-    name: 'Statistics',
-    component: () => import('@/views/manager/Statistics.vue'),
-    meta: { requiresAuth: true, role: 'manager' }
+    path: '/',
+    component: ManagerLayout,
+    meta: { requiresAuth: true, role: 'manager' },
+    children: [
+      {
+        path: 'dashboard',
+        name: 'Dashboard',
+        component: () => import('@/views/manager/Dashboard.vue')
+      },
+      {
+        path: 'tasks',
+        name: 'Tasks',
+        component: () => import('@/views/manager/Tasks.vue')
+      },
+      {
+        path: 'matters',
+        name: 'Matters',
+        component: () => import('@/views/manager/Matters.vue')
+      },
+      {
+        path: 'rectifications',
+        name: 'Rectifications',
+        component: () => import('@/views/manager/Rectifications.vue')
+      },
+      {
+        path: 'cases',
+        name: 'Cases',
+        component: () => import('@/views/manager/Cases.vue')
+      },
+      {
+        path: 'statistics',
+        name: 'Statistics',
+        component: () => import('@/views/manager/Statistics.vue')
+      }
+    ]
   },
   {
     path: '/interviewer',
-    name: 'Interviewer',
-    component: () => import('@/views/interviewer/Index.vue'),
-    meta: { requiresAuth: true, role: 'interviewer' }
+    component: InterviewerLayout,
+    meta: { requiresAuth: true, role: 'interviewer' },
+    children: [
+      {
+        path: '',
+        name: 'Interviewer',
+        component: () => import('@/views/interviewer/Index.vue')
+      }
+    ]
   },
   {
     path: '/:pathMatch(.*)*',
