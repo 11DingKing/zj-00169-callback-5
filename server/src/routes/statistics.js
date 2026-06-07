@@ -422,6 +422,131 @@ router.get("/multi-callback-trend", auth("manager"), (req, res) => {
 });
 
 router.get("/interviewer-stats", auth("manager"), (req, res) => {
+  const { period = "all" } = req.query;
+
+  let dateWhere = "";
+  const params = [];
+
+  if (period === "month") {
+    dateWhere = " AND DATE(cr.callback_time) >= ?";
+    params.push(dayjs().subtract(30, "day").format("YYYY-MM-DD"));
+  } else if (period === "week") {
+    dateWhere = " AND DATE(cr.callback_time) >= ?";
+    params.push(dayjs().subtract(7, "day").format("YYYY-MM-DD"));
+  }
+
+  const data = db
+    .prepare(
+      `
+    SELECT 
+      u.id, u.name, u.area, u.specialty_types,
+      COUNT(cr.id) as total_count,
+      AVG(cr.total_score) as avg_score,
+      SUM(CASE WHEN cr.is_satisfied = 1 THEN 1 ELSE 0 END) as satisfied_count,
+      SUM(CASE WHEN cr.callback_round > 1 THEN 1 ELSE 0 END) as followup_count,
+      SUM(CASE WHEN ct.completed_at <= ct.callback_deadline THEN 1 ELSE 0 END) as on_time_count
+    FROM users u
+    LEFT JOIN callback_records cr ON u.id = cr.interviewer_id
+    LEFT JOIN callback_tasks ct ON cr.task_id = ct.id
+    WHERE u.role = 'interviewer' ${dateWhere}
+    GROUP BY u.id
+    ORDER BY total_count DESC, satisfaction_rate DESC
+  `,
+    )
+    .all(...params);
+
+  const pendingData = db
+    .prepare(
+      `
+    SELECT 
+      interviewer_id,
+      COUNT(*) as pending_count,
+      SUM(CASE WHEN status = 'overdue' THEN 1 ELSE 0 END) as overdue_count
+    FROM callback_tasks
+    WHERE status IN ('assigned', 'processing', 'overdue')
+    GROUP BY interviewer_id
+  `,
+    )
+    .all();
+
+  const pendingMap = {};
+  pendingData.forEach((p) => {
+    pendingMap[p.interviewer_id] = p;
+  });
+
+  data.forEach((item) => {
+    const pending = pendingMap[item.id] || {
+      pending_count: 0,
+      overdue_count: 0,
+    };
+
+    item.satisfaction_rate =
+      item.total_count > 0
+        ? parseFloat(
+            ((item.satisfied_count / item.total_count) * 100).toFixed(1),
+          )
+        : 0;
+    item.on_time_rate =
+      item.total_count > 0
+        ? parseFloat(((item.on_time_count / item.total_count) * 100).toFixed(1))
+        : 0;
+    item.avg_score = item.avg_score ? parseFloat(item.avg_score.toFixed(2)) : 0;
+    item.pending_count = pending.pending_count;
+    item.overdue_count = pending.overdue_count;
+    item.current_load = pending.pending_count + pending.overdue_count;
+    item.followup_rate =
+      item.total_count > 0
+        ? parseFloat(
+            ((item.followup_count / item.total_count) * 100).toFixed(1),
+          )
+        : 0;
+
+    const loadScore = Math.max(0, 100 - item.current_load * 10);
+    const quantityScore = Math.min(100, item.total_count * 5);
+    const qualityScore =
+      item.satisfaction_rate * 0.4 +
+      item.on_time_rate * 0.3 +
+      (item.avg_score / 15) * 100 * 0.3;
+    const followupScore =
+      item.followup_count > 0 ? Math.min(100, item.followup_rate) : 100;
+
+    item.performance_score = parseFloat(
+      (
+        loadScore * 0.2 +
+        quantityScore * 0.3 +
+        qualityScore * 0.35 +
+        followupScore * 0.15
+      ).toFixed(1),
+    );
+
+    item.area_list = item.area ? item.area.split(",") : [];
+    item.specialty_list = item.specialty_types
+      ? item.specialty_types.split(",")
+      : [];
+  });
+
+  data.sort((a, b) => b.performance_score - a.performance_score);
+  data.forEach((item, index) => {
+    item.rank = index + 1;
+  });
+
+  res.json({ code: 200, data });
+});
+
+router.get("/interviewer-performance-ranking", auth("manager"), (req, res) => {
+  const { period = "all", limit = 10 } = req.query;
+
+  let dateWhere = "";
+  const params = [];
+
+  if (period === "month") {
+    dateWhere = " AND DATE(cr.callback_time) >= ?";
+    params.push(dayjs().subtract(30, "day").format("YYYY-MM-DD"));
+  } else if (period === "week") {
+    dateWhere = " AND DATE(cr.callback_time) >= ?";
+    params.push(dayjs().subtract(7, "day").format("YYYY-MM-DD"));
+  }
+
   const data = db
     .prepare(
       `
@@ -429,22 +554,146 @@ router.get("/interviewer-stats", auth("manager"), (req, res) => {
       u.id, u.name,
       COUNT(cr.id) as total_count,
       AVG(cr.total_score) as avg_score,
-      SUM(CASE WHEN cr.is_satisfied = 1 THEN 1 ELSE 0 END) * 100.0 / COUNT(cr.id) as satisfaction_rate
+      SUM(CASE WHEN cr.is_satisfied = 1 THEN 1 ELSE 0 END) as satisfied_count,
+      SUM(CASE WHEN ct.completed_at <= ct.callback_deadline THEN 1 ELSE 0 END) as on_time_count,
+      SUM(CASE WHEN cr.callback_round > 1 THEN 1 ELSE 0 END) as followup_count
     FROM users u
     LEFT JOIN callback_records cr ON u.id = cr.interviewer_id
-    WHERE u.role = 'interviewer' AND cr.id IS NOT NULL
+    LEFT JOIN callback_tasks ct ON cr.task_id = ct.id
+    WHERE u.role = 'interviewer' ${dateWhere}
     GROUP BY u.id
-    ORDER BY satisfaction_rate DESC
+    HAVING COUNT(cr.id) > 0
+    ORDER BY total_count DESC
+    LIMIT ?
+  `,
+    )
+    .all(...params, parseInt(limit));
+
+  const pendingData = db
+    .prepare(
+      `
+    SELECT 
+      interviewer_id,
+      COUNT(*) as pending_count
+    FROM callback_tasks
+    WHERE status IN ('assigned', 'processing', 'overdue')
+    GROUP BY interviewer_id
   `,
     )
     .all();
 
-  data.forEach((item) => {
-    item.avg_score = parseFloat(item.avg_score.toFixed(2));
-    item.satisfaction_rate = parseFloat(item.satisfaction_rate.toFixed(1));
+  const pendingMap = {};
+  pendingData.forEach((p) => {
+    pendingMap[p.interviewer_id] = p.pending_count;
   });
 
-  res.json({ code: 200, data });
+  const result = data.map((item, index) => {
+    const pendingCount = pendingMap[item.id] || 0;
+
+    const satisfactionRate =
+      item.total_count > 0
+        ? (item.satisfied_count / item.total_count) * 100
+        : 0;
+    const onTimeRate =
+      item.total_count > 0 ? (item.on_time_count / item.total_count) * 100 : 0;
+    const avgScore = item.avg_score ? item.avg_score : 0;
+
+    const loadScore = Math.max(0, 100 - pendingCount * 10);
+    const quantityScore = Math.min(100, item.total_count * 5);
+    const qualityScore =
+      satisfactionRate * 0.4 + onTimeRate * 0.3 + (avgScore / 15) * 100 * 0.3;
+    const followupRate =
+      item.total_count > 0 ? (item.followup_count / item.total_count) * 100 : 0;
+    const followupScore =
+      item.followup_count > 0 ? Math.min(100, followupRate) : 100;
+
+    const performanceScore =
+      loadScore * 0.2 +
+      quantityScore * 0.3 +
+      qualityScore * 0.35 +
+      followupScore * 0.15;
+
+    return {
+      id: item.id,
+      name: item.name,
+      rank: index + 1,
+      total_count: item.total_count,
+      avg_score: parseFloat(avgScore.toFixed(2)),
+      satisfaction_rate: parseFloat(satisfactionRate.toFixed(1)),
+      on_time_rate: parseFloat(onTimeRate.toFixed(1)),
+      followup_count: item.followup_count,
+      pending_count: pendingCount,
+      performance_score: parseFloat(performanceScore.toFixed(1)),
+    };
+  });
+
+  result.sort((a, b) => b.performance_score - a.performance_score);
+  result.forEach((item, index) => {
+    item.rank = index + 1;
+  });
+
+  res.json({ code: 200, data: result });
+});
+
+router.get("/interviewer-workload", auth("manager"), (req, res) => {
+  const interviewers = db
+    .prepare(
+      `
+    SELECT u.id, u.name, u.area, u.specialty_types,
+           (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = u.id AND status = 'pending') as status_pending,
+           (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = u.id AND status = 'assigned') as status_assigned,
+           (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = u.id AND status = 'processing') as status_processing,
+           (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = u.id AND status = 'overdue') as status_overdue,
+           (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = u.id AND status = 'rectifying') as status_rectifying,
+           (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = u.id AND status IN ('completed', 'closed')) as status_completed,
+           (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = u.id AND DATE(created_at) >= ?) as today_new,
+           (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = u.id AND status IN ('completed', 'closed') AND DATE(completed_at) >= ?) as today_completed
+    FROM users u
+    WHERE u.role = 'interviewer'
+    ORDER BY status_overdue DESC, status_assigned DESC
+  `,
+    )
+    .all(dayjs().format("YYYY-MM-DD"), dayjs().format("YYYY-MM-DD"));
+
+  interviewers.forEach((i) => {
+    i.total_pending =
+      i.status_assigned + i.status_processing + i.status_overdue;
+    i.total_load = i.total_pending + i.status_rectifying;
+    i.area_list = i.area ? i.area.split(",") : [];
+    i.specialty_list = i.specialty_types ? i.specialty_types.split(",") : [];
+  });
+
+  const maxLoad = Math.max(...interviewers.map((x) => x.total_load), 1);
+  interviewers.forEach((i) => {
+    i.load_percentage = Math.round((i.total_load / maxLoad) * 100);
+    i.load_level =
+      i.total_load >= 10 ? "high" : i.total_load >= 5 ? "medium" : "low";
+  });
+
+  const summary = {
+    total_interviewers: interviewers.length,
+    total_pending: interviewers.reduce((sum, i) => sum + i.total_pending, 0),
+    total_overdue: interviewers.reduce((sum, i) => sum + i.status_overdue, 0),
+    avg_load: parseFloat(
+      (
+        interviewers.reduce((sum, i) => sum + i.total_load, 0) /
+        interviewers.length
+      ).toFixed(1),
+    ),
+    today_total_new: interviewers.reduce((sum, i) => sum + i.today_new, 0),
+    today_total_completed: interviewers.reduce(
+      (sum, i) => sum + i.today_completed,
+      0,
+    ),
+  };
+
+  res.json({
+    code: 200,
+    data: {
+      list: interviewers,
+      summary,
+    },
+  });
 });
 
 router.get("/special-rectification-overview", auth("manager"), (req, res) => {

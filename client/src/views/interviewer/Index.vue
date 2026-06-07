@@ -2,17 +2,72 @@
   <div class="page-container">
     <div class="header-stats mb-24">
       <div class="stat-item">
-        <el-icon :size="16" color="#e6a23c"><Clock /></el-icon>
-        待回访 {{ pendingCount }}
+        <div class="flex align-center gap-6">
+          <el-icon :size="16" color="#e6a23c"><Clock /></el-icon>
+          <span>待回访</span>
+          <el-badge :value="pendingCount" class="item" type="warning" />
+        </div>
       </div>
       <div class="stat-item">
-        <el-icon :size="16" color="#67c23a"><CircleCheck /></el-icon>
-        已完成 {{ completedCount }}
+        <div class="flex align-center gap-6">
+          <el-icon :size="16" color="#f56c6c"><Warning /></el-icon>
+          <span>紧急(24h内)</span>
+          <el-badge :value="urgentCount" class="item" type="danger" />
+        </div>
       </div>
       <div class="stat-item">
-        <el-icon :size="16" color="#f56c6c"><Warning /></el-icon>
-        超期 {{ overdueCount }}
+        <div class="flex align-center gap-6">
+          <el-icon :size="16" color="#f56c6c"><Bell /></el-icon>
+          <span>已超期</span>
+          <el-badge :value="overdueCount" class="item" type="danger" />
+        </div>
       </div>
+      <div class="stat-item">
+        <div class="flex align-center gap-6">
+          <el-icon :size="16" color="#67c23a"><CircleCheck /></el-icon>
+          <span>今日完成</span>
+          <span class="text-success font-bold">{{ todayCompleted }}</span>
+        </div>
+      </div>
+      <div class="stat-item">
+        <div class="flex align-center gap-6">
+          <el-icon :size="16" color="#409eff"><Trophy /></el-icon>
+          <span>按时完成率</span>
+          <span class="text-primary font-bold">{{ onTimeRate }}%</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card mb-24">
+      <div class="flex-between mb-16">
+        <h3 class="card-title">我的工作负荷</h3>
+      </div>
+      <el-row :gutter="16">
+        <el-col :span="6">
+          <div class="load-card load-low">
+            <div class="load-label">待回访</div>
+            <div class="load-value">{{ workload.pending || 0 }}</div>
+          </div>
+        </el-col>
+        <el-col :span="6">
+          <div class="load-card load-danger">
+            <div class="load-label">已超期</div>
+            <div class="load-value">{{ workload.overdue || 0 }}</div>
+          </div>
+        </el-col>
+        <el-col :span="6">
+          <div class="load-card load-warning">
+            <div class="load-label">整改中跟进</div>
+            <div class="load-value">{{ workload.rectifying || 0 }}</div>
+          </div>
+        </el-col>
+        <el-col :span="6">
+          <div class="load-card load-success">
+            <div class="load-label">累计完成</div>
+            <div class="load-value">{{ workload.completed || 0 }}</div>
+          </div>
+        </el-col>
+      </el-row>
     </div>
 
     <div class="card">
@@ -51,7 +106,37 @@
         v-loading="loading"
         stripe
         style="width: 100%"
+        :row-class-name="getRowClassName"
       >
+        <el-table-column label="紧急程度" width="100" align="center">
+          <template #default="{ row }">
+            <el-tag
+              v-if="row.urgency === 'critical'"
+              type="danger"
+              effect="dark"
+              size="small"
+            >
+              超期
+            </el-tag>
+            <el-tag
+              v-else-if="row.urgency === 'high'"
+              type="danger"
+              size="small"
+            >
+              紧急
+            </el-tag>
+            <el-tag
+              v-else-if="row.urgency === 'medium'"
+              type="warning"
+              size="small"
+            >
+              较急
+            </el-tag>
+            <el-tag v-else type="info" size="small">
+              正常
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="task_no" label="任务编号" width="160" />
         <el-table-column prop="matter_no" label="诉求编号" width="160" />
         <el-table-column
@@ -61,28 +146,36 @@
           show-overflow-tooltip
         />
         <el-table-column prop="citizen_name" label="群众姓名" width="100" />
-        <el-table-column prop="citizen_phone" label="联系电话" width="130" />
         <el-table-column prop="matter_type" label="诉求类型" width="120" />
-        <el-table-column prop="department_name" label="承办部门" width="140" />
-        <el-table-column prop="callback_round" label="回访轮次" width="100">
+        <el-table-column prop="callback_round" label="轮次" width="80">
+          <template #default="{ row }">第 {{ row.callback_round }} 轮</template>
+        </el-table-column>
+        <el-table-column label="回访截止" width="220">
           <template #default="{ row }">
-            第 {{ row.callback_round }} 轮
+            <div class="deadline-cell">
+              <span
+                :class="{
+                  'text-danger': row.urgency === 'critical' || row.urgency === 'high',
+                  'text-warning': row.urgency === 'medium'
+                }"
+              >
+                {{ formatDate(row.callback_deadline) }}
+              </span>
+              <div
+                v-if="
+                  row.urgency &&
+                  row.urgency !== 'critical' &&
+                  activeTab === 'pending'
+                "
+                class="countdown"
+              >
+                <el-icon :size="12" color="#e6a23c"><Timer /></el-icon>
+                <span>{{ getCountdown(row.callback_deadline) }}</span>
+              </div>
+            </div>
           </template>
         </el-table-column>
-        <el-table-column prop="callback_deadline" label="回访截止" width="160">
-          <template #default="{ row }">
-            <span :class="{ 'text-danger': isOverdue(row) }">
-              {{ formatDate(row.callback_deadline) }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="status" label="状态" width="100">
-          <template #default="{ row }">
-            <span :class="['status-tag', `status-${row.status}`]">
-              {{ getStatusText(row.status) }}
-            </span>
-          </template>
-        </el-table-column>
+        <el-table-column prop="dispatch_rule" label="派单规则" width="180" show-overflow-tooltip />
         <el-table-column label="操作" width="120" fixed="right">
           <template #default="{ row }">
             <el-button
@@ -312,7 +405,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from "vue";
+import { ref, reactive, computed, onMounted, onUnmounted } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import dayjs from "dayjs";
 import request from "@/utils/request";
@@ -323,6 +416,9 @@ import {
   Search,
   Refresh,
   InfoFilled,
+  Bell,
+  Trophy,
+  Timer,
 } from "@element-plus/icons-vue";
 
 const activeTab = ref("pending");
@@ -337,8 +433,17 @@ const viewRecord = ref(null);
 const callbackFormRef = ref(null);
 
 const pendingCount = ref(0);
-const completedCount = ref(0);
+const urgentCount = ref(0);
 const overdueCount = ref(0);
+const todayCompleted = ref(0);
+const onTimeRate = ref(0);
+
+const workload = ref({
+  pending: 0,
+  overdue: 0,
+  rectifying: 0,
+  completed: 0,
+});
 
 const pagination = reactive({
   page: 1,
@@ -391,6 +496,49 @@ const dialogTitle = computed(() => {
   return `第${currentTask.value?.callback_round || 1}轮回访`;
 });
 
+let countdownTimer = null;
+
+function startCountdownTimer() {
+  countdownTimer = setInterval(() => {
+    tableData.value = [...tableData.value];
+  }, 60000);
+}
+
+function stopCountdownTimer() {
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+}
+
+function getCountdown(deadline) {
+  if (!deadline) return "";
+
+  const now = dayjs();
+  const end = dayjs(deadline);
+  const diff = end.diff(now);
+
+  if (diff <= 0) return "已截止";
+
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+  const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+  const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+
+  if (days > 0) {
+    return `剩 ${days}天${hours}小时`;
+  } else if (hours > 0) {
+    return `剩 ${hours}小时${minutes}分钟`;
+  } else {
+    return `剩 ${minutes}分钟`;
+  }
+}
+
+function getRowClassName({ row }) {
+  if (row.urgency === "critical") return "row-critical";
+  if (row.urgency === "high") return "row-high";
+  return "";
+}
+
 function handleTabChange(tab) {
   activeTab.value = tab;
   pagination.page = 1;
@@ -406,6 +554,21 @@ function refresh() {
   pagination.page = 1;
   fetchData();
   fetchStats();
+  fetchWorkload();
+}
+
+async function fetchWorkload() {
+  try {
+    const user = JSON.parse(localStorage.getItem("user") || "{}");
+    if (user.id) {
+      const res = await request.get(`/callback-tasks/interviewers/${user.id}/workload`);
+      workload.value = res.data;
+      todayCompleted.value = res.data.today_completed || 0;
+      onTimeRate.value = res.data.on_time_rate || 0;
+    }
+  } catch (err) {
+    console.error(err);
+  }
 }
 
 async function fetchStats() {
@@ -422,8 +585,10 @@ async function fetchStats() {
       }),
     ]);
     pendingCount.value = pending.data.total;
-    completedCount.value = completed.data.total;
     overdueCount.value = overdue.data.total;
+
+    urgentCount.value =
+      pending.data.list?.filter((t) => t.urgency === "high").length || 0;
   } catch (err) {
     console.error(err);
   }
@@ -452,6 +617,11 @@ async function fetchData() {
     const res = await request.get("/callback-tasks", { params });
     tableData.value = res.data.list;
     pagination.total = res.data.total;
+
+    if (activeTab.value === "pending") {
+      urgentCount.value =
+        res.data.list?.filter((t) => t.urgency === "high").length || 0;
+    }
   } catch (err) {
     console.error(err);
   } finally {
@@ -547,6 +717,7 @@ async function submitCallback() {
         dialogVisible.value = false;
         fetchData();
         fetchStats();
+        fetchWorkload();
       } catch (err) {
         console.error(err);
       } finally {
@@ -559,6 +730,12 @@ async function submitCallback() {
 onMounted(() => {
   fetchData();
   fetchStats();
+  fetchWorkload();
+  startCountdownTimer();
+});
+
+onUnmounted(() => {
+  stopCountdownTimer();
 });
 </script>
 
@@ -582,6 +759,18 @@ onMounted(() => {
   gap: 6px;
   font-size: 14px;
   color: #606266;
+}
+
+.stat-item .text-success {
+  color: #67c23a;
+}
+
+.stat-item .text-primary {
+  color: #409eff;
+}
+
+.stat-item .font-bold {
+  font-weight: 600;
 }
 
 .card-title {
@@ -679,5 +868,105 @@ onMounted(() => {
 
 .mb-16 {
   margin-bottom: 16px;
+}
+
+.deadline-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.deadline-cell .text-danger {
+  color: #f56c6c;
+  font-weight: 500;
+}
+
+.deadline-cell .text-warning {
+  color: #e6a23c;
+}
+
+.countdown {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #e6a23c;
+}
+
+:deep(.row-critical) {
+  background-color: #fef0f0 !important;
+}
+
+:deep(.row-critical:hover > td) {
+  background-color: #fde2e2 !important;
+}
+
+:deep(.row-high) {
+  background-color: #fdf6ec !important;
+}
+
+:deep(.row-high:hover > td) {
+  background-color: #faecd8 !important;
+}
+
+.load-card {
+  padding: 16px;
+  border-radius: 4px;
+  text-align: center;
+}
+
+.load-card .load-label {
+  font-size: 13px;
+  color: #606266;
+  margin-bottom: 8px;
+}
+
+.load-card .load-value {
+  font-size: 28px;
+  font-weight: 600;
+}
+
+.load-low {
+  background: linear-gradient(135deg, #ecf5ff 0%, #d9ecff 100%);
+}
+
+.load-low .load-value {
+  color: #409eff;
+}
+
+.load-danger {
+  background: linear-gradient(135deg, #fef0f0 0%, #fde2e2 100%);
+}
+
+.load-danger .load-value {
+  color: #f56c6c;
+}
+
+.load-warning {
+  background: linear-gradient(135deg, #fdf6ec 0%, #faecd8 100%);
+}
+
+.load-warning .load-value {
+  color: #e6a23c;
+}
+
+.load-success {
+  background: linear-gradient(135deg, #f0f9eb 0%, #e1f3d8 100%);
+}
+
+.load-success .load-value {
+  color: #67c23a;
+}
+
+.flex {
+  display: flex;
+}
+
+.align-center {
+  align-items: center;
+}
+
+.gap-6 {
+  gap: 6px;
 }
 </style>

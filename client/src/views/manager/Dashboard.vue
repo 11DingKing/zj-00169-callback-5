@@ -114,6 +114,37 @@
     </el-row>
 
     <el-row :gutter="24" class="mb-24">
+      <el-col :span="16">
+        <div class="card">
+          <div class="flex-between mb-16">
+            <h3 class="card-title">回访员绩效综合排行</h3>
+            <el-radio-group v-model="rankingPeriod" size="small">
+              <el-radio-button label="all">全部</el-radio-button>
+              <el-radio-button label="month">本月</el-radio-button>
+              <el-radio-button label="week">本周</el-radio-button>
+            </el-radio-group>
+          </div>
+          <div
+            ref="performanceRankingRef"
+            class="chart"
+            style="height: 320px"
+          ></div>
+        </div>
+      </el-col>
+      <el-col :span="8">
+        <div class="card">
+          <div class="flex-between mb-16">
+            <h3 class="card-title">回访员工作负荷</h3>
+            <el-button type="primary" link @click="$router.push('/tasks')"
+              >派单中心</el-button
+            >
+          </div>
+          <div ref="workloadRef" class="chart" style="height: 320px"></div>
+        </div>
+      </el-col>
+    </el-row>
+
+    <el-row :gutter="24" class="mb-24">
       <el-col :span="8">
         <div class="card">
           <div class="flex-between mb-16">
@@ -313,11 +344,14 @@ const overview = ref({
 });
 
 const trendDays = ref(7);
+const rankingPeriod = ref("all");
 const completionTrendRef = ref(null);
 const satisfactionDistRef = ref(null);
 const scoreBreakdownRef = ref(null);
 const deptSatisfactionRef = ref(null);
 const rectificationRef = ref(null);
+const performanceRankingRef = ref(null);
+const workloadRef = ref(null);
 
 const recentCases = ref([]);
 const pendingRectifications = ref([]);
@@ -343,6 +377,8 @@ let satisfactionDistChart = null;
 let scoreBreakdownChart = null;
 let deptSatisfactionChart = null;
 let rectificationChart = null;
+let performanceRankingChart = null;
+let workloadChart = null;
 
 async function fetchOverview() {
   try {
@@ -777,6 +813,177 @@ async function fetchRectCompareChart() {
   }
 }
 
+async function fetchPerformanceRanking() {
+  try {
+    const res = await request.get(
+      "/statistics/interviewer-performance-ranking",
+      {
+        params: { period: rankingPeriod.value, limit: 10 },
+      },
+    );
+    await nextTick();
+    if (!performanceRankingChart && performanceRankingRef.value) {
+      performanceRankingChart = echarts.init(performanceRankingRef.value);
+    }
+    if (performanceRankingChart) {
+      const data = res.data;
+      performanceRankingChart.setOption({
+        tooltip: {
+          trigger: "axis",
+          axisPointer: { type: "shadow" },
+          formatter: function (params) {
+            const item = data[params[0].dataIndex];
+            let result = `
+              <div style="font-weight: bold; margin-bottom: 4px">
+                第${item.rank}名 - ${item.name}
+              </div>
+              <div>综合绩效分: ${item.performance_score}分</div>
+              <div>完成回访: ${item.total_count}件</div>
+              <div>按时完成率: ${item.on_time_rate}%</div>
+              <div>满意度: ${item.satisfaction_rate}%</div>
+              <div>二次回访: ${item.followup_count}件</div>
+              <div>待处理: ${item.pending_count}件</div>
+            `;
+            return result;
+          },
+        },
+        grid: {
+          left: "3%",
+          right: "8%",
+          bottom: "3%",
+          top: "10%",
+          containLabel: true,
+        },
+        xAxis: {
+          type: "value",
+          max: 100,
+          axisLabel: { formatter: "{value}分" },
+        },
+        yAxis: {
+          type: "category",
+          data: data.map((d) => `${d.rank}. ${d.name}`).reverse(),
+          axisLabel: { interval: 0 },
+        },
+        series: [
+          {
+            type: "bar",
+            data: data
+              .map((d, index) => ({
+                value: d.performance_score,
+                itemStyle: {
+                  color:
+                    index === 0
+                      ? "#ffd700"
+                      : index === 1
+                        ? "#c0c0c0"
+                        : index === 2
+                          ? "#cd7f32"
+                          : d.performance_score >= 80
+                            ? "#67c23a"
+                            : d.performance_score >= 60
+                              ? "#409eff"
+                              : "#f56c6c",
+                  borderRadius: [0, 4, 4, 0],
+                },
+              }))
+              .reverse(),
+            label: {
+              show: true,
+              position: "right",
+              formatter: "{c}分",
+            },
+            barWidth: "60%",
+          },
+        ],
+      });
+    }
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+async function fetchWorkload() {
+  try {
+    const res = await request.get("/statistics/interviewer-workload");
+    const data = res.data.list.slice(0, 8);
+    await nextTick();
+    if (!workloadChart && workloadRef.value) {
+      workloadChart = echarts.init(workloadRef.value);
+    }
+    if (workloadChart) {
+      workloadChart.setOption({
+        tooltip: {
+          trigger: "axis",
+          axisPointer: { type: "shadow" },
+          formatter: function (params) {
+            const item = data[params[0].dataIndex];
+            let result = `
+              <div style="font-weight: bold; margin-bottom: 4px">${item.name}</div>
+              <div>总负荷: ${item.total_load}件</div>
+              <div>待回访: ${item.status_assigned}件</div>
+              <div>处理中: ${item.status_processing}件</div>
+              <div>已超期: ${item.status_overdue}件</div>
+              <div>整改中: ${item.status_rectifying}件</div>
+            `;
+            return result;
+          },
+        },
+        legend: {
+          data: ["待回访", "处理中", "已超期", "整改中"],
+          bottom: 0,
+        },
+        grid: {
+          left: "3%",
+          right: "4%",
+          bottom: "18%",
+          top: "5%",
+          containLabel: true,
+        },
+        xAxis: {
+          type: "category",
+          data: data.map((d) => d.name),
+          axisLabel: { interval: 0, rotate: 30 },
+        },
+        yAxis: {
+          type: "value",
+        },
+        series: [
+          {
+            name: "待回访",
+            type: "bar",
+            stack: "total",
+            data: data.map((d) => d.status_assigned),
+            itemStyle: { color: "#409eff" },
+          },
+          {
+            name: "处理中",
+            type: "bar",
+            stack: "total",
+            data: data.map((d) => d.status_processing),
+            itemStyle: { color: "#e6a23c" },
+          },
+          {
+            name: "已超期",
+            type: "bar",
+            stack: "total",
+            data: data.map((d) => d.status_overdue),
+            itemStyle: { color: "#f56c6c" },
+          },
+          {
+            name: "整改中",
+            type: "bar",
+            stack: "total",
+            data: data.map((d) => d.status_rectifying),
+            itemStyle: { color: "#909399" },
+          },
+        ],
+      });
+    }
+  } catch (err) {
+    console.error(err);
+  }
+}
+
 function getSpecialRectStatusType(status) {
   const map = {
     pending: "warning",
@@ -816,10 +1023,16 @@ function initCharts() {
   fetchDeptSatisfaction();
   fetchRectificationProgress();
   fetchRectCompareChart();
+  fetchPerformanceRanking();
+  fetchWorkload();
 }
 
 watch(trendDays, () => {
   fetchCompletionTrend();
+});
+
+watch(rankingPeriod, () => {
+  fetchPerformanceRanking();
 });
 
 onMounted(() => {
@@ -837,6 +1050,8 @@ onMounted(() => {
     deptSatisfactionChart?.resize();
     rectificationChart?.resize();
     rectCompareChart?.resize();
+    performanceRankingChart?.resize();
+    workloadChart?.resize();
   });
 });
 </script>

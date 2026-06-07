@@ -20,8 +20,113 @@ function generateTaskNo() {
   return prefix + String(maxNo + 1).padStart(4, "0");
 }
 
+function getInterviewerLoad(interviewerId) {
+  return db
+    .prepare(
+      `
+    SELECT COUNT(*) as count
+    FROM callback_tasks
+    WHERE interviewer_id = ? AND status IN ('assigned', 'processing', 'overdue')
+  `,
+    )
+    .get(interviewerId).count;
+}
+
+function calculateInterviewerScore(interviewer, matter, currentLoads) {
+  let score = 0;
+
+  const pendingCount = currentLoads[interviewer.id] || 0;
+
+  const loadFactor = Math.max(0, 10 - pendingCount);
+  score += loadFactor * 3;
+
+  if (matter.citizen_address && interviewer.area) {
+    const areas = interviewer.area.split(",");
+    const address = matter.citizen_address || "";
+    const hasAreaMatch = areas.some((area) => address.includes(area.trim()));
+    if (hasAreaMatch) {
+      score += 15;
+    }
+  }
+
+  if (matter.type && interviewer.specialty_types) {
+    const types = interviewer.specialty_types.split(",");
+    const hasTypeMatch = types.some(
+      (type) => type.trim() === matter.type.trim(),
+    );
+    if (hasTypeMatch) {
+      score += 10;
+    }
+  }
+
+  return {
+    score,
+    pendingCount,
+    areaMatch:
+      matter.citizen_address &&
+      interviewer.area &&
+      interviewer.area
+        .split(",")
+        .some((area) => (matter.citizen_address || "").includes(area.trim())),
+    typeMatch:
+      matter.type &&
+      interviewer.specialty_types &&
+      interviewer.specialty_types
+        .split(",")
+        .some((type) => type.trim() === matter.type.trim()),
+  };
+}
+
+function findBestInterviewer(matters, interviewers) {
+  const assignments = [];
+  const currentLoads = {};
+
+  interviewers.forEach((i) => {
+    currentLoads[i.id] = getInterviewerLoad(i.id);
+  });
+
+  matters.forEach((matter) => {
+    let bestInterviewer = null;
+    let bestScore = -Infinity;
+    let bestMetrics = null;
+
+    interviewers.forEach((interviewer) => {
+      const result = calculateInterviewerScore(
+        interviewer,
+        matter,
+        currentLoads,
+      );
+
+      if (result.score > bestScore) {
+        bestScore = result.score;
+        bestInterviewer = interviewer;
+        bestMetrics = result;
+      }
+    });
+
+    if (bestInterviewer) {
+      currentLoads[bestInterviewer.id] =
+        (currentLoads[bestInterviewer.id] || 0) + 1;
+
+      const rules = [];
+      if (bestMetrics.areaMatch) rules.push("区域匹配");
+      if (bestMetrics.typeMatch) rules.push("类型匹配");
+      rules.push(`负荷均衡(${bestMetrics.pendingCount}待办)`);
+
+      assignments.push({
+        matter,
+        interviewer: bestInterviewer,
+        dispatchRule: rules.join(" + "),
+      });
+    }
+  });
+
+  return assignments;
+}
+
 router.get("/", auth(), (req, res) => {
-  const { page = 1, pageSize = 10, status, interviewerId, keyword } = req.query;
+  const { page = 1, pageSize = 10, status, interviewerId, keyword } =
+    req.query;
   const offset = (page - 1) * pageSize;
 
   let whereClause = "WHERE 1=1";
@@ -64,14 +169,22 @@ router.get("/", auth(), (req, res) => {
     .prepare(
       `
     SELECT ct.*, m.title, m.matter_no, m.citizen_name, m.citizen_phone, 
-           m.type as matter_type, d.name as department_name,
-           u.name as interviewer_name
+           m.type as matter_type, m.citizen_address, d.name as department_name,
+           u.name as interviewer_name, u.area as interviewer_area
     FROM callback_tasks ct
     LEFT JOIN matters m ON ct.matter_id = m.id
     LEFT JOIN departments d ON m.lead_department_id = d.id
     LEFT JOIN users u ON ct.interviewer_id = u.id
     ${whereClause}
-    ORDER BY ct.created_at DESC
+    ORDER BY 
+      CASE ct.status 
+        WHEN 'overdue' THEN 1 
+        WHEN 'assigned' THEN 2 
+        WHEN 'pending' THEN 3
+        ELSE 4 
+      END,
+      ct.callback_deadline ASC,
+      ct.created_at DESC
     LIMIT ? OFFSET ?
   `,
     )
@@ -80,10 +193,24 @@ router.get("/", auth(), (req, res) => {
   const now = dayjs();
   list.forEach((task) => {
     if (
-      task.status === "assigned" &&
+      (task.status === "assigned" || task.status === "pending") &&
       dayjs(task.callback_deadline).isBefore(now)
     ) {
       task.is_overdue = true;
+    }
+    if (task.callback_deadline) {
+      const deadline = dayjs(task.callback_deadline);
+      const diffHours = deadline.diff(now, "hour");
+      task.remaining_hours = diffHours;
+      if (diffHours <= 0) {
+        task.urgency = "critical";
+      } else if (diffHours <= 24) {
+        task.urgency = "high";
+      } else if (diffHours <= 72) {
+        task.urgency = "medium";
+      } else {
+        task.urgency = "low";
+      }
     }
   });
 
@@ -99,7 +226,8 @@ router.get("/:id", auth(), (req, res) => {
       `
     SELECT ct.*, m.title, m.content, m.matter_no, m.citizen_name, m.citizen_phone,
            m.citizen_address, m.type as matter_type, m.completed_at, m.lead_department_id,
-           d.name as department_name, u.name as interviewer_name
+           d.name as department_name, u.name as interviewer_name, u.area as interviewer_area,
+           u.specialty_types
     FROM callback_tasks ct
     LEFT JOIN matters m ON ct.matter_id = m.id
     LEFT JOIN departments d ON m.lead_department_id = d.id
@@ -133,6 +261,117 @@ router.get("/:id", auth(), (req, res) => {
   res.json({ code: 200, data: task });
 });
 
+router.get("/interviewers/load", auth("manager"), (req, res) => {
+  const today = dayjs().format("YYYY-MM-DD");
+  const interviewers = db
+    .prepare(
+      `
+    SELECT u.id, u.name, u.phone, u.area, u.specialty_types,
+           (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = u.id AND status IN ('assigned', 'processing')) as pending_count,
+           (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = u.id AND status = 'overdue') as overdue_count,
+           (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = u.id AND status IN ('completed', 'closed')) as completed_count,
+           (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = u.id AND DATE(created_at) >= ?) as today_count
+    FROM users u
+    WHERE u.role = 'interviewer'
+    ORDER BY pending_count ASC
+  `,
+    )
+    .all(today);
+
+  interviewers.forEach((i) => {
+    i.total_load = i.pending_count + i.overdue_count;
+    i.area_list = i.area ? i.area.split(",") : [];
+    i.specialty_list = i.specialty_types
+      ? i.specialty_types.split(",")
+      : [];
+  });
+
+  res.json({ code: 200, data: interviewers });
+});
+
+router.post("/smart-dispatch", auth("manager"), (req, res) => {
+  const { taskIds } = req.body;
+
+  if (!taskIds || !Array.isArray(taskIds) || taskIds.length === 0) {
+    return res
+      .status(400)
+      .json({ code: 400, message: "请选择要分派的任务" });
+  }
+
+  const tasks = db
+    .prepare(
+      `
+    SELECT ct.*, m.type, m.citizen_address
+    FROM callback_tasks ct
+    LEFT JOIN matters m ON ct.matter_id = m.id
+    WHERE ct.id IN (${taskIds.map(() => "?").join(",")})
+    AND ct.status IN ('pending', 'overdue')
+  `,
+    )
+    .all(...taskIds);
+
+  if (tasks.length === 0) {
+    return res
+      .status(400)
+      .json({ code: 400, message: "没有可分派的任务" });
+  }
+
+  const interviewers = db
+    .prepare("SELECT * FROM users WHERE role = 'interviewer'")
+    .all();
+
+  if (interviewers.length === 0) {
+    return res
+      .status(400)
+      .json({ code: 400, message: "没有可用的回访员" });
+  }
+
+  const assignments = findBestInterviewer(tasks, interviewers);
+
+  const tx = db.transaction(() => {
+    const updateTask = db.prepare(`
+      UPDATE callback_tasks
+      SET interviewer_id = ?, status = 'assigned', assigned_at = ?, dispatch_rule = ?
+      WHERE id = ? AND status IN ('pending', 'overdue')
+    `);
+
+    let assigned = 0;
+
+    assignments.forEach((item) => {
+      const result = updateTask.run(
+        item.interviewer.id,
+        dayjs().format("YYYY-MM-DD HH:mm:ss"),
+        item.dispatchRule,
+        item.matter.id,
+      );
+      assigned += result.changes;
+    });
+
+    return assigned;
+  });
+
+  try {
+    const assigned = tx();
+    res.json({
+      code: 200,
+      message: `智能分派成功，共分派 ${assigned} 条任务`,
+      data: {
+        assigned,
+        details: assignments.map((a) => ({
+          task_id: a.matter.id,
+          task_no: a.matter.task_no,
+          interviewer_id: a.interviewer.id,
+          interviewer_name: a.interviewer.name,
+          rule: a.dispatchRule,
+        })),
+      },
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ code: 500, message: "分派失败" });
+  }
+});
+
 router.post("/auto-generate", auth("manager"), (req, res) => {
   const matters = db
     .prepare(
@@ -153,50 +392,63 @@ router.post("/auto-generate", auth("manager"), (req, res) => {
   }
 
   const interviewers = db
-    .prepare("SELECT id FROM users WHERE role = 'interviewer'")
+    .prepare("SELECT * FROM users WHERE role = 'interviewer'")
     .all();
 
   if (interviewers.length === 0) {
     return res.status(400).json({ code: 400, message: "没有可用的回访员" });
   }
 
-  let generated = 0;
-  const insertTask = db.prepare(`
-    INSERT INTO callback_tasks 
-    (task_no, matter_id, interviewer_id, status, callback_deadline, callback_round, assigned_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
+  const assignments = findBestInterviewer(matters, interviewers);
 
-  const updateMatter = db.prepare(
-    "UPDATE matters SET status = 'closed' WHERE id = ?",
-  );
+  const tx = db.transaction(() => {
+    const insertTask = db.prepare(`
+      INSERT INTO callback_tasks
+      (task_no, matter_id, interviewer_id, status, callback_deadline, callback_round, assigned_at, dispatch_rule)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
 
-  matters.forEach((matter, index) => {
-    const taskNo = generateTaskNo();
-    const interviewerId = interviewers[index % interviewers.length].id;
-    const callbackDeadline = dayjs(matter.completed_at)
-      .add(3, "day")
-      .format("YYYY-MM-DD HH:mm:ss");
-    const assignedAt = dayjs().format("YYYY-MM-DD HH:mm:ss");
-
-    insertTask.run(
-      taskNo,
-      matter.id,
-      interviewerId,
-      "assigned",
-      callbackDeadline,
-      1,
-      assignedAt,
+    const updateMatter = db.prepare(
+      "UPDATE matters SET status = 'closed' WHERE id = ?",
     );
-    updateMatter.run(matter.id);
-    generated++;
+
+    let generated = 0;
+
+    assignments.forEach((item) => {
+      const taskNo = generateTaskNo();
+      const callbackDeadline = dayjs(item.matter.completed_at)
+        .add(3, "day")
+        .format("YYYY-MM-DD HH:mm:ss");
+      const assignedAt = dayjs().format("YYYY-MM-DD HH:mm:ss");
+
+      insertTask.run(
+        taskNo,
+        item.matter.id,
+        item.interviewer.id,
+        "assigned",
+        callbackDeadline,
+        1,
+        assignedAt,
+        item.dispatchRule,
+      );
+      updateMatter.run(item.matter.id);
+      generated++;
+    });
+
+    return generated;
   });
 
-  res.json({
-    code: 200,
-    message: `成功生成 ${generated} 条回访任务`,
-    data: { generated },
-  });
+  try {
+    const generated = tx();
+    res.json({
+      code: 200,
+      message: `成功生成 ${generated} 条回访任务并智能分派`,
+      data: { generated },
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ code: 500, message: "生成失败" });
+  }
 });
 
 router.post("/batch-assign", auth("manager"), (req, res) => {
@@ -214,8 +466,8 @@ router.post("/batch-assign", auth("manager"), (req, res) => {
   }
 
   const updateTask = db.prepare(`
-    UPDATE callback_tasks 
-    SET interviewer_id = ?, status = 'assigned', assigned_at = ?
+    UPDATE callback_tasks
+    SET interviewer_id = ?, status = 'assigned', assigned_at = ?, dispatch_rule = '手动分配'
     WHERE id = ? AND status IN ('pending', 'overdue')
   `);
 
@@ -234,6 +486,39 @@ router.post("/batch-assign", auth("manager"), (req, res) => {
     message: `成功分配 ${updated} 条任务`,
     data: { updated },
   });
+});
+
+router.post("/:id/reassign", auth("manager"), (req, res) => {
+  const { interviewerId } = req.body;
+
+  if (!interviewerId) {
+    return res.status(400).json({ code: 400, message: "请选择回访员" });
+  }
+
+  const task = db
+    .prepare("SELECT * FROM callback_tasks WHERE id = ?")
+    .get(req.params.id);
+
+  if (!task) {
+    return res.status(404).json({ code: 404, message: "任务不存在" });
+  }
+
+  const interviewer = db
+    .prepare("SELECT * FROM users WHERE id = ? AND role = 'interviewer'")
+    .get(interviewerId);
+
+  if (!interviewer) {
+    return res.status(400).json({ code: 400, message: "回访员不存在" });
+  }
+
+  db
+    .prepare(
+      "UPDATE callback_tasks SET interviewer_id = ?, assigned_at = ?, dispatch_rule = '手动调配' WHERE id = ?",
+    )
+    .run(
+      interviewerId, dayjs().format("YYYY-MM-DD HH:mm:ss"), req.params.id);
+
+  res.json({ code: 200, message: "调配成功" });
 });
 
 router.post("/:id/remind", auth("manager"), (req, res) => {
@@ -382,16 +667,87 @@ router.get("/interviewers/available", auth("manager"), (req, res) => {
   const interviewers = db
     .prepare(
       `
-    SELECT id, name, phone, 
-           (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = u.id AND status IN ('assigned', 'processing')) as pending_count
+    SELECT u.id, u.name, u.phone, u.area, u.specialty_types,
+           (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = u.id AND status IN ('assigned', 'processing')) as pending_count,
+           (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = u.id AND status = 'overdue') as overdue_count
     FROM users u
     WHERE role = 'interviewer'
-    ORDER BY pending_count ASC
+    ORDER BY pending_count ASC, overdue_count ASC
   `,
     )
     .all();
 
+  interviewers.forEach((i) => {
+    i.area_list = i.area ? i.area.split(",") : [];
+    i.specialty_list = i.specialty_types
+      ? i.specialty_types.split(",")
+      : [];
+    i.total_load = i.pending_count + i.overdue_count;
+  });
+
   res.json({ code: 200, data: interviewers });
+});
+
+router.get("/interviewers/:id/workload", auth(), (req, res) => {
+  const interviewerId = req.params.id;
+
+  if (
+    req.user.role === "interviewer" &&
+    req.user.id !== parseInt(interviewerId)
+  ) {
+    return res.status(403).json({ code: 403, message: "无权限查看" });
+  }
+
+  const stats = db
+    .prepare(
+      `
+    SELECT
+      (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = ? AND status IN ('assigned', 'processing')) as pending,
+      (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = ? AND status = 'overdue') as overdue,
+      (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = ? AND status IN ('completed', 'closed')) as completed,
+      (SELECT COUNT(*) FROM callback_tasks WHERE interviewer_id = ? AND status = 'rectifying') as rectifying
+  `,
+    )
+    .get(interviewerId, interviewerId, interviewerId, interviewerId);
+
+  const todayStart = dayjs().startOf("day").format("YYYY-MM-DD HH:mm:ss");
+  const todayStats = db
+    .prepare(
+      `
+    SELECT
+      COUNT(*) as today_completed
+    FROM callback_tasks
+    WHERE interviewer_id = ? AND status IN ('completed', 'closed') AND DATE(completed_at) >= ?
+  `,
+    )
+    .get(interviewerId, todayStart);
+
+  const avgCompletion = db
+    .prepare(
+      `
+    SELECT
+      COUNT(*) as total,
+      SUM(CASE WHEN completed_at <= callback_deadline THEN 1 ELSE 0 END) as on_time
+    FROM callback_tasks
+    WHERE interviewer_id = ? AND status IN ('completed', 'closed')
+  `,
+    )
+    .get(interviewerId);
+
+  const onTimeRate =
+    avgCompletion.total > 0
+      ? (avgCompletion.on_time / avgCompletion.total) * 100
+      : 0;
+
+  res.json({
+    code: 200,
+    data: {
+      ...stats,
+      today_completed: todayStats.today_completed,
+      on_time_rate: parseFloat(onTimeRate.toFixed(1)),
+      total: avgCompletion.total,
+    },
+  });
 });
 
 module.exports = router;

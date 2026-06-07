@@ -32,6 +32,8 @@ db.exec(`
     name TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('interviewer', 'manager')),
     phone TEXT,
+    area TEXT,
+    specialty_types TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   );
 
@@ -71,6 +73,7 @@ db.exec(`
     last_reminded_at TEXT,
     assigned_at TEXT,
     completed_at TEXT,
+    dispatch_rule TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (matter_id) REFERENCES matters(id),
     FOREIGN KEY (interviewer_id) REFERENCES users(id)
@@ -228,11 +231,33 @@ const users = [
 ];
 
 const insertUser = db.prepare(
-  "INSERT INTO users (username, password, name, role, phone) VALUES (?, ?, ?, ?, ?)",
+  "INSERT INTO users (username, password, name, role, phone, area, specialty_types) VALUES (?, ?, ?, ?, ?, ?, ?)",
 );
-users.forEach((u) => {
+const userAreas = [
+  null,
+  "东城区,西城区",
+  "朝阳区,海淀区",
+  "丰台区,石景山区",
+  null,
+];
+const userSpecialties = [
+  null,
+  "社会保障,医疗服务",
+  "户籍办理,住房问题,市政建设",
+  "消费投诉,教育咨询,交通出行,劳动纠纷,环境保护",
+  null,
+];
+users.forEach((u, index) => {
   const hash = bcrypt.hashSync(u.password, 10);
-  insertUser.run(u.username, hash, u.name, u.role, u.phone);
+  insertUser.run(
+    u.username,
+    hash,
+    u.name,
+    u.role,
+    u.phone,
+    userAreas[index],
+    userSpecialties[index],
+  );
 });
 console.log("用户数据插入完成");
 

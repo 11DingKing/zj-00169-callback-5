@@ -116,61 +116,13 @@
       <el-col :span="8">
         <div class="card">
           <div class="flex-between mb-16">
-            <h3 class="card-title">回访员工作绩效</h3>
+            <h3 class="card-title">回访员绩效构成分析</h3>
           </div>
-          <el-table
-            :data="interviewerStats"
-            v-loading="interviewerLoading"
-            size="small"
-          >
-            <el-table-column prop="name" label="回访员" width="100" />
-            <el-table-column
-              prop="total_count"
-              label="完成数"
-              width="80"
-              align="center"
-            />
-            <el-table-column
-              prop="avg_score"
-              label="平均分"
-              width="80"
-              align="center"
-            >
-              <template #default="{ row }">
-                <span
-                  :class="
-                    row.avg_score >= 12
-                      ? 'text-success'
-                      : row.avg_score >= 9
-                        ? 'text-warning'
-                        : 'text-danger'
-                  "
-                >
-                  {{ row.avg_score }}
-                </span>
-              </template>
-            </el-table-column>
-            <el-table-column
-              prop="satisfaction_rate"
-              label="满意度"
-              width="100"
-              align="center"
-            >
-              <template #default="{ row }">
-                <el-progress
-                  :percentage="parseFloat(row.satisfaction_rate)"
-                  :stroke-width="12"
-                  :color="
-                    row.satisfaction_rate >= 80
-                      ? '#67c23a'
-                      : row.satisfaction_rate >= 60
-                        ? '#e6a23c'
-                        : '#f56c6c'
-                  "
-                />
-              </template>
-            </el-table-column>
-          </el-table>
+          <div
+            ref="performanceBreakdownRef"
+            class="chart"
+            style="height: 300px"
+          ></div>
         </div>
       </el-col>
       <el-col :span="8">
@@ -205,11 +157,168 @@
         </div>
       </el-col>
     </el-row>
+
+    <el-row :gutter="24" class="mb-24">
+      <el-col :span="24">
+        <div class="card">
+          <div class="flex-between mb-16">
+            <h3 class="card-title">回访员绩效综合排行榜</h3>
+            <el-radio-group v-model="rankingPeriod" size="small">
+              <el-radio-button label="all">全部</el-radio-button>
+              <el-radio-button label="month">本月</el-radio-button>
+              <el-radio-button label="week">本周</el-radio-button>
+            </el-radio-group>
+          </div>
+          <el-table
+            :data="performanceRanking"
+            v-loading="rankingLoading"
+            size="small"
+          >
+            <el-table-column label="排名" width="80" align="center">
+              <template #default="{ row }">
+                <el-tag
+                  v-if="row.rank === 1"
+                  type="warning"
+                  effect="dark"
+                  size="large"
+                >
+                  🥇 第{{ row.rank }}名
+                </el-tag>
+                <el-tag
+                  v-else-if="row.rank === 2"
+                  type="info"
+                  effect="dark"
+                  size="large"
+                >
+                  🥈 第{{ row.rank }}名
+                </el-tag>
+                <el-tag
+                  v-else-if="row.rank === 3"
+                  type="danger"
+                  effect="dark"
+                  size="large"
+                >
+                  🥉 第{{ row.rank }}名
+                </el-tag>
+                <el-tag v-else type="info" size="small">
+                  第{{ row.rank }}名
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="name" label="回访员" width="120" />
+            <el-table-column
+              prop="performance_score"
+              label="综合绩效分"
+              width="120"
+              align="center"
+            >
+              <template #default="{ row }">
+                <span
+                  class="font-bold"
+                  :class="
+                    row.performance_score >= 80
+                      ? 'text-success'
+                      : row.performance_score >= 60
+                        ? 'text-primary'
+                        : 'text-danger'
+                  "
+                >
+                  {{ row.performance_score }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column
+              prop="total_count"
+              label="完成回访量"
+              width="110"
+              align="center"
+            />
+            <el-table-column label="按时完成率" width="130" align="center">
+              <template #default="{ row }">
+                <el-progress
+                  :percentage="parseFloat(row.on_time_rate)"
+                  :stroke-width="10"
+                  :color="
+                    row.on_time_rate >= 90
+                      ? '#67c23a'
+                      : row.on_time_rate >= 70
+                        ? '#e6a23c'
+                        : '#f56c6c'
+                  "
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="满意度" width="130" align="center">
+              <template #default="{ row }">
+                <el-progress
+                  :percentage="parseFloat(row.satisfaction_rate)"
+                  :stroke-width="10"
+                  :color="
+                    row.satisfaction_rate >= 80
+                      ? '#67c23a'
+                      : row.satisfaction_rate >= 60
+                        ? '#e6a23c'
+                        : '#f56c6c'
+                  "
+                />
+              </template>
+            </el-table-column>
+            <el-table-column
+              prop="avg_score"
+              label="平均评分"
+              width="100"
+              align="center"
+            >
+              <template #default="{ row }">
+                <span
+                  :class="
+                    row.avg_score >= 12
+                      ? 'text-success'
+                      : row.avg_score >= 9
+                        ? 'text-warning'
+                        : 'text-danger'
+                  "
+                >
+                  {{ row.avg_score }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column
+              prop="followup_count"
+              label="二次回访量"
+              width="100"
+              align="center"
+            />
+            <el-table-column
+              prop="pending_count"
+              label="待办任务"
+              width="90"
+              align="center"
+            >
+              <template #default="{ row }">
+                <el-tag
+                  :type="
+                    row.pending_count >= 10
+                      ? 'danger'
+                      : row.pending_count >= 5
+                        ? 'warning'
+                        : 'info'
+                  "
+                  size="small"
+                >
+                  {{ row.pending_count }}件
+                </el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </el-col>
+    </el-row>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, nextTick } from "vue";
+import { ref, onMounted, nextTick, watch } from "vue";
 import * as echarts from "echarts";
 import request from "@/utils/request";
 
@@ -217,21 +326,26 @@ const lowEfficiencyRef = ref(null);
 const lowAttitudeRef = ref(null);
 const multiCallbackRef = ref(null);
 const typeSatisfactionRef = ref(null);
+const performanceBreakdownRef = ref(null);
 
+const rankingPeriod = ref("all");
 const commonProblems = ref([]);
 const interviewerStats = ref([]);
+const performanceRanking = ref([]);
 const recentUnsatisfied = ref([]);
 const lowEfficiencyData = ref([]);
 const lowAttitudeData = ref([]);
 
 const problemsLoading = ref(false);
 const interviewerLoading = ref(false);
+const rankingLoading = ref(false);
 const unsatisfiedLoading = ref(false);
 
 let lowEfficiencyChart = null;
 let lowAttitudeChart = null;
 let multiCallbackChart = null;
 let typeSatisfactionChart = null;
+let performanceBreakdownChart = null;
 
 async function fetchLowEfficiency() {
   try {
@@ -515,6 +629,110 @@ async function fetchInterviewerStats() {
   }
 }
 
+async function fetchPerformanceRanking() {
+  rankingLoading.value = true;
+  try {
+    const res = await request.get(
+      "/statistics/interviewer-performance-ranking",
+      {
+        params: { period: rankingPeriod.value, limit: 20 },
+      },
+    );
+    performanceRanking.value = res.data;
+  } catch (err) {
+    console.error(err);
+  } finally {
+    rankingLoading.value = false;
+  }
+}
+
+async function fetchPerformanceBreakdown() {
+  try {
+    const res = await request.get("/statistics/interviewer-stats");
+    const data = res.data.slice(0, 6);
+    await nextTick();
+    if (!performanceBreakdownChart && performanceBreakdownRef.value) {
+      performanceBreakdownChart = echarts.init(performanceBreakdownRef.value);
+    }
+    if (performanceBreakdownChart) {
+      performanceBreakdownChart.setOption({
+        tooltip: {
+          trigger: "axis",
+          axisPointer: { type: "shadow" },
+        },
+        legend: {
+          data: ["负荷分", "数量分", "质量分", "跟进分"],
+          bottom: 0,
+        },
+        grid: {
+          left: "3%",
+          right: "4%",
+          bottom: "18%",
+          top: "5%",
+          containLabel: true,
+        },
+        xAxis: {
+          type: "category",
+          data: data.map((d) => d.name),
+          axisLabel: { interval: 0, rotate: 30 },
+        },
+        yAxis: {
+          type: "value",
+          max: 100,
+        },
+        series: [
+          {
+            name: "负荷分",
+            type: "bar",
+            stack: "total",
+            data: data.map((d) => {
+              const loadScore = Math.max(0, 100 - d.current_load * 10);
+              return Math.round(loadScore * 0.2);
+            }),
+            itemStyle: { color: "#909399" },
+          },
+          {
+            name: "数量分",
+            type: "bar",
+            stack: "total",
+            data: data.map((d) => {
+              const quantityScore = Math.min(100, d.total_count * 5);
+              return Math.round(quantityScore * 0.3);
+            }),
+            itemStyle: { color: "#409eff" },
+          },
+          {
+            name: "质量分",
+            type: "bar",
+            stack: "total",
+            data: data.map((d) => {
+              const qualityScore =
+                d.satisfaction_rate * 0.4 +
+                d.on_time_rate * 0.3 +
+                (d.avg_score / 15) * 100 * 0.3;
+              return Math.round(qualityScore * 0.35);
+            }),
+            itemStyle: { color: "#67c23a" },
+          },
+          {
+            name: "跟进分",
+            type: "bar",
+            stack: "total",
+            data: data.map((d) => {
+              const followupScore =
+                d.followup_count > 0 ? Math.min(100, d.followup_rate) : 100;
+              return Math.round(followupScore * 0.15);
+            }),
+            itemStyle: { color: "#e6a23c" },
+          },
+        ],
+      });
+    }
+  } catch (err) {
+    console.error(err);
+  }
+}
+
 async function fetchRecentUnsatisfied() {
   unsatisfiedLoading.value = true;
   try {
@@ -578,6 +796,10 @@ async function openRectFromKeyword(row) {
   window.location.href = "/special-rectifications";
 }
 
+watch(rankingPeriod, () => {
+  fetchPerformanceRanking();
+});
+
 onMounted(() => {
   fetchLowEfficiency();
   fetchLowAttitude();
@@ -585,6 +807,8 @@ onMounted(() => {
   fetchMultiCallbackTrend();
   fetchTypeSatisfaction();
   fetchInterviewerStats();
+  fetchPerformanceRanking();
+  fetchPerformanceBreakdown();
   fetchRecentUnsatisfied();
 
   window.addEventListener("resize", () => {
@@ -592,6 +816,7 @@ onMounted(() => {
     lowAttitudeChart?.resize();
     multiCallbackChart?.resize();
     typeSatisfactionChart?.resize();
+    performanceBreakdownChart?.resize();
   });
 });
 </script>
