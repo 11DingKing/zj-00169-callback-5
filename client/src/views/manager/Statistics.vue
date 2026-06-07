@@ -5,6 +5,13 @@
         <div class="card">
           <div class="flex-between mb-16">
             <h3 class="card-title">办事效率偏低事项类型</h3>
+            <el-button
+              type="primary"
+              link
+              @click="openRectFromType('efficiency')"
+            >
+              发起整改
+            </el-button>
           </div>
           <div ref="lowEfficiencyRef" class="chart" style="height: 350px"></div>
         </div>
@@ -13,6 +20,13 @@
         <div class="card">
           <div class="flex-between mb-16">
             <h3 class="card-title">服务态度待改进部门</h3>
+            <el-button
+              type="primary"
+              link
+              @click="openRectFromType('attitude')"
+            >
+              发起整改
+            </el-button>
           </div>
           <div ref="lowAttitudeRef" class="chart" style="height: 350px"></div>
         </div>
@@ -59,6 +73,18 @@
                 >
                   {{ dept }}
                 </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="100" align="center">
+              <template #default="{ row }">
+                <el-button
+                  size="small"
+                  type="primary"
+                  link
+                  @click="openRectFromKeyword(row)"
+                >
+                  发起整改
+                </el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -195,6 +221,8 @@ const typeSatisfactionRef = ref(null);
 const commonProblems = ref([]);
 const interviewerStats = ref([]);
 const recentUnsatisfied = ref([]);
+const lowEfficiencyData = ref([]);
+const lowAttitudeData = ref([]);
 
 const problemsLoading = ref(false);
 const interviewerLoading = ref(false);
@@ -208,6 +236,7 @@ let typeSatisfactionChart = null;
 async function fetchLowEfficiency() {
   try {
     const res = await request.get("/statistics/common-problems");
+    lowEfficiencyData.value = res.data.lowEfficiency;
     const data = res.data.lowEfficiency.slice(0, 10);
 
     await nextTick();
@@ -269,6 +298,7 @@ async function fetchLowEfficiency() {
 async function fetchLowAttitude() {
   try {
     const res = await request.get("/statistics/common-problems");
+    lowAttitudeData.value = res.data.lowAttitude;
     const data = res.data.lowAttitude.slice(0, 10);
 
     await nextTick();
@@ -497,6 +527,55 @@ async function fetchRecentUnsatisfied() {
   } finally {
     unsatisfiedLoading.value = false;
   }
+}
+
+async function openRectFromType(type) {
+  let rectType, targetValue, targetDesc, title;
+
+  if (type === "efficiency") {
+    const top = lowEfficiencyData.value[0];
+    if (!top) return;
+    rectType = "matter_type";
+    targetValue = top.type;
+    targetDesc = `针对${top.type}类事项办事效率偏低的问题，平均效率评分${top.avg_score}分，涉及${top.count}个案例`;
+    title = `${top.type}办事效率专项整改`;
+  } else {
+    const top = lowAttitudeData.value[0];
+    if (!top) return;
+    rectType = "department";
+    targetValue = String(top.department);
+    targetDesc = `针对${top.department}服务态度投诉较多的问题，平均态度评分${top.avg_score}分，涉及${top.count}个案例`;
+    title = `${top.department}服务态度专项整治`;
+  }
+
+  localStorage.setItem(
+    "presetRectForm",
+    JSON.stringify({
+      title,
+      rectificationType: rectType,
+      targetValue,
+      targetDescription: targetDesc,
+    }),
+  );
+
+  window.location.href = "/special-rectifications";
+}
+
+async function openRectFromKeyword(row) {
+  const title = `关键词"${row.keyword}"专项整改`;
+  const targetDesc = `针对反馈中频繁出现"${row.keyword}"的问题，涉及${row.count}个案例，相关事项类型：${row.relatedTypes.join("、")}，相关部门：${row.relatedDepts.join("、")}`;
+
+  localStorage.setItem(
+    "presetRectForm",
+    JSON.stringify({
+      title,
+      rectificationType: "keyword",
+      targetValue: row.keyword,
+      targetDescription: targetDesc,
+    }),
+  );
+
+  window.location.href = "/special-rectifications";
 }
 
 onMounted(() => {

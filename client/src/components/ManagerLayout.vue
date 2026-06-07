@@ -37,14 +37,20 @@
           <el-icon><TrendCharts /></el-icon>
           <span>统计分析</span>
         </el-menu-item>
+        <el-menu-item index="/special-rectifications">
+          <el-icon><Warning /></el-icon>
+          <span>专项整改</span>
+        </el-menu-item>
       </el-menu>
     </el-aside>
-    
+
     <el-container>
       <el-header class="header">
         <div class="header-left">
           <el-breadcrumb separator="/">
-            <el-breadcrumb-item :to="{ path: '/dashboard' }">首页</el-breadcrumb-item>
+            <el-breadcrumb-item :to="{ path: '/dashboard' }"
+              >首页</el-breadcrumb-item
+            >
             <el-breadcrumb-item>{{ currentPageTitle }}</el-breadcrumb-item>
           </el-breadcrumb>
         </div>
@@ -60,13 +66,15 @@
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item command="profile">个人信息</el-dropdown-item>
-                <el-dropdown-item divided command="logout">退出登录</el-dropdown-item>
+                <el-dropdown-item divided command="logout"
+                  >退出登录</el-dropdown-item
+                >
               </el-dropdown-menu>
             </template>
           </el-dropdown>
         </div>
       </el-header>
-      
+
       <el-main class="main-content">
         <router-view v-slot="{ Component }">
           <transition name="fade" mode="out-in">
@@ -79,44 +87,54 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { 
-  ChatDotRound, DataAnalysis, List, Document, 
-  Refresh, Star, TrendCharts, CaretBottom 
-} from '@element-plus/icons-vue'
-import { useUserStore } from '@/stores/user'
+import { computed } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { ElMessage, ElMessageBox } from "element-plus";
+import {
+  ChatDotRound,
+  DataAnalysis,
+  List,
+  Document,
+  Refresh,
+  Star,
+  TrendCharts,
+  CaretBottom,
+  Warning,
+} from "@element-plus/icons-vue";
+import { useUserStore } from "@/stores/user";
 
-const route = useRoute()
-const router = useRouter()
-const userStore = useUserStore()
+const route = useRoute();
+const router = useRouter();
+const userStore = useUserStore();
 
-const activeMenu = computed(() => route.path)
+const activeMenu = computed(() => route.path);
 
 const currentPageTitle = computed(() => {
   const titles = {
-    '/dashboard': '数据看板',
-    '/tasks': '回访任务',
-    '/matters': '诉求事项',
-    '/rectifications': '整改跟踪',
-    '/cases': '好评案例',
-    '/statistics': '统计分析'
-  }
-  return titles[route.path] || ''
-})
+    "/dashboard": "数据看板",
+    "/tasks": "回访任务",
+    "/matters": "诉求事项",
+    "/rectifications": "整改跟踪",
+    "/cases": "好评案例",
+    "/statistics": "统计分析",
+    "/special-rectifications": "专项整改",
+  };
+  return titles[route.path] || "";
+});
 
 function handleCommand(command) {
-  if (command === 'logout') {
-    ElMessageBox.confirm('确定要退出登录吗？', '提示', {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
-      type: 'warning'
-    }).then(() => {
-      userStore.logout()
-      ElMessage.success('已退出登录')
-      router.push('/login')
-    }).catch(() => {})
+  if (command === "logout") {
+    ElMessageBox.confirm("确定要退出登录吗？", "提示", {
+      confirmButtonText: "确定",
+      cancelButtonText: "取消",
+      type: "warning",
+    })
+      .then(() => {
+        userStore.logout();
+        ElMessage.success("已退出登录");
+        router.push("/login");
+      })
+      .catch(() => {});
   }
 }
 </script>

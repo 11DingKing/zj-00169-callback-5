@@ -1,7 +1,7 @@
 <template>
   <div class="page-container">
     <el-row :gutter="24" class="mb-24">
-      <el-col :span="6">
+      <el-col :span="4">
         <div class="stat-card">
           <div class="flex-between">
             <div>
@@ -10,11 +10,11 @@
               </div>
               <div class="stat-label">回访任务总数</div>
             </div>
-            <el-icon :size="40" color="#409eff"><Document /></el-icon>
+            <el-icon :size="32" color="#409eff"><Document /></el-icon>
           </div>
         </div>
       </el-col>
-      <el-col :span="6">
+      <el-col :span="4">
         <div class="stat-card">
           <div class="flex-between">
             <div>
@@ -23,11 +23,11 @@
               </div>
               <div class="stat-label">回访完成率</div>
             </div>
-            <el-icon :size="40" color="#67c23a"><CircleCheck /></el-icon>
+            <el-icon :size="32" color="#67c23a"><CircleCheck /></el-icon>
           </div>
         </div>
       </el-col>
-      <el-col :span="6">
+      <el-col :span="4">
         <div class="stat-card">
           <div class="flex-between">
             <div>
@@ -36,11 +36,11 @@
               </div>
               <div class="stat-label">群众满意度</div>
             </div>
-            <el-icon :size="40" color="#e6a23c"><Star /></el-icon>
+            <el-icon :size="32" color="#e6a23c"><Star /></el-icon>
           </div>
         </div>
       </el-col>
-      <el-col :span="6">
+      <el-col :span="4">
         <div class="stat-card">
           <div class="flex-between">
             <div>
@@ -49,7 +49,33 @@
               </div>
               <div class="stat-label">超期未回访</div>
             </div>
-            <el-icon :size="40" color="#f56c6c"><Warning /></el-icon>
+            <el-icon :size="32" color="#f56c6c"><Warning /></el-icon>
+          </div>
+        </div>
+      </el-col>
+      <el-col :span="4">
+        <div class="stat-card">
+          <div class="flex-between">
+            <div>
+              <div class="stat-value text-primary">
+                {{ specialRectOverview.total || 0 }}
+              </div>
+              <div class="stat-label">专项整改总数</div>
+            </div>
+            <el-icon :size="32" color="#409eff"><Operation /></el-icon>
+          </div>
+        </div>
+      </el-col>
+      <el-col :span="4">
+        <div class="stat-card">
+          <div class="flex-between">
+            <div>
+              <div class="stat-value" style="color: #909399">
+                {{ specialRectOverview.processing || 0 }}
+              </div>
+              <div class="stat-label">进行中整改</div>
+            </div>
+            <el-icon :size="32" color="#909399"><Clock /></el-icon>
           </div>
         </div>
       </el-col>
@@ -190,6 +216,72 @@
         </div>
       </el-col>
     </el-row>
+
+    <el-row :gutter="24" class="mb-24">
+      <el-col :span="12">
+        <div class="card">
+          <div class="flex-between mb-16">
+            <h3 class="card-title">专项整改进度</h3>
+            <el-button
+              type="primary"
+              link
+              @click="$router.push('/special-rectifications')"
+              >查看全部</el-button
+            >
+          </div>
+          <el-table
+            :data="specialRectList"
+            v-loading="specialRectLoading"
+            size="small"
+          >
+            <el-table-column prop="project_no" label="项目编号" width="140" />
+            <el-table-column
+              prop="title"
+              label="整改项目"
+              show-overflow-tooltip
+            />
+            <el-table-column
+              prop="department_name"
+              label="责任部门"
+              width="120"
+            />
+            <el-table-column label="整改进度" width="160">
+              <template #default="{ row }">
+                <el-progress
+                  :percentage="row.current_progress || 0"
+                  :stroke-width="12"
+                  :color="
+                    row.current_progress >= 100
+                      ? '#67c23a'
+                      : row.current_progress >= 60
+                        ? '#409eff'
+                        : '#e6a23c'
+                  "
+                />
+              </template>
+            </el-table-column>
+            <el-table-column prop="status" label="状态" width="100">
+              <template #default="{ row }">
+                <el-tag
+                  :type="getSpecialRectStatusType(row.status)"
+                  size="small"
+                >
+                  {{ getSpecialRectStatusText(row.status) }}
+                </el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </el-col>
+      <el-col :span="12">
+        <div class="card">
+          <div class="flex-between mb-16">
+            <h3 class="card-title">专项整改满意度对比</h3>
+          </div>
+          <div ref="rectCompareRef" class="chart" style="height: 300px"></div>
+        </div>
+      </el-col>
+    </el-row>
   </div>
 </template>
 
@@ -198,7 +290,14 @@ import { ref, onMounted, watch, nextTick } from "vue";
 import * as echarts from "echarts";
 import dayjs from "dayjs";
 import request from "@/utils/request";
-import { Document, CircleCheck, Star, Warning } from "@element-plus/icons-vue";
+import {
+  Document,
+  CircleCheck,
+  Star,
+  Warning,
+  Operation,
+  Clock,
+} from "@element-plus/icons-vue";
 
 const overview = ref({
   totalTasks: 0,
@@ -224,6 +323,20 @@ const recentCases = ref([]);
 const pendingRectifications = ref([]);
 const casesLoading = ref(false);
 const rectLoading = ref(false);
+
+const specialRectOverview = ref({
+  total: 0,
+  pending: 0,
+  processing: 0,
+  reviewing: 0,
+  completed: 0,
+  escalated: 0,
+  active_list: [],
+});
+const specialRectList = ref([]);
+const specialRectLoading = ref(false);
+const rectCompareRef = ref(null);
+let rectCompareChart = null;
 
 let completionTrendChart = null;
 let satisfactionDistChart = null;
@@ -552,6 +665,142 @@ async function fetchPendingRectifications() {
   }
 }
 
+async function fetchSpecialRectOverview() {
+  try {
+    const res = await request.get("/statistics/special-rectification-overview");
+    specialRectOverview.value = res.data;
+    specialRectList.value = res.data.active_list || [];
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+async function fetchSpecialRectList() {
+  specialRectLoading.value = true;
+  try {
+    const res = await request.get("/special-rectifications", {
+      params: { pageSize: 5 },
+    });
+    specialRectList.value = res.data.list;
+  } catch (err) {
+    console.error(err);
+  } finally {
+    specialRectLoading.value = false;
+  }
+}
+
+async function fetchRectCompareChart() {
+  try {
+    const res = await request.get("/special-rectifications", {
+      params: { pageSize: 10 },
+    });
+    const list = res.data.list.filter(
+      (item) => item.before_stats && item.before_stats.total_count > 0,
+    );
+
+    await nextTick();
+    if (!rectCompareChart && rectCompareRef.value) {
+      rectCompareChart = echarts.init(rectCompareRef.value);
+    }
+    if (rectCompareChart && list.length > 0) {
+      rectCompareChart.setOption({
+        tooltip: {
+          trigger: "axis",
+          axisPointer: { type: "shadow" },
+          formatter: function (params) {
+            const name = params[0].name;
+            let result = name + "<br/>";
+            params.forEach((p) => {
+              result += p.marker + p.seriesName + ": " + p.value + "%<br/>";
+            });
+            return result;
+          },
+        },
+        legend: {
+          data: ["整改前满意度", "整改后满意度"],
+          bottom: 0,
+        },
+        grid: {
+          left: "3%",
+          right: "4%",
+          bottom: "15%",
+          containLabel: true,
+        },
+        xAxis: {
+          type: "category",
+          data: list.map((d) =>
+            d.title.length > 8 ? d.title.substring(0, 8) + "..." : d.title,
+          ),
+          axisLabel: {
+            interval: 0,
+            rotate: 30,
+          },
+        },
+        yAxis: {
+          type: "value",
+          min: 0,
+          max: 100,
+          axisLabel: { formatter: "{value}%" },
+        },
+        series: [
+          {
+            name: "整改前满意度",
+            type: "bar",
+            data: list.map((d) =>
+              parseFloat(d.before_stats?.satisfaction_rate || 0),
+            ),
+            itemStyle: { color: "#909399" },
+            label: {
+              show: true,
+              position: "top",
+              formatter: "{c}%",
+            },
+          },
+          {
+            name: "整改后满意度",
+            type: "bar",
+            data: list.map((d) =>
+              parseFloat(d.after_stats?.satisfaction_rate || 0),
+            ),
+            itemStyle: { color: "#67c23a" },
+            label: {
+              show: true,
+              position: "top",
+              formatter: "{c}%",
+            },
+          },
+        ],
+      });
+    }
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+function getSpecialRectStatusType(status) {
+  const map = {
+    pending: "warning",
+    processing: "primary",
+    reviewing: "info",
+    completed: "success",
+    rejected: "danger",
+    escalated: "danger",
+  };
+  return map[status] || "info";
+}
+
+function getSpecialRectStatusText(status) {
+  const map = {
+    pending: "待启动",
+    processing: "整改中",
+    reviewing: "审核中",
+    completed: "已完成",
+    rejected: "已退回",
+    escalated: "已升级",
+  };
+  return map[status] || status;
+}
+
 function formatDate(date) {
   return date ? dayjs(date).format("YYYY-MM-DD HH:mm") : "-";
 }
@@ -566,6 +815,7 @@ function initCharts() {
   fetchScoreBreakdown();
   fetchDeptSatisfaction();
   fetchRectificationProgress();
+  fetchRectCompareChart();
 }
 
 watch(trendDays, () => {
@@ -577,6 +827,8 @@ onMounted(() => {
   initCharts();
   fetchRecentCases();
   fetchPendingRectifications();
+  fetchSpecialRectOverview();
+  fetchSpecialRectList();
 
   window.addEventListener("resize", () => {
     completionTrendChart?.resize();
@@ -584,6 +836,7 @@ onMounted(() => {
     scoreBreakdownChart?.resize();
     deptSatisfactionChart?.resize();
     rectificationChart?.resize();
+    rectCompareChart?.resize();
   });
 });
 </script>
